@@ -1,54 +1,56 @@
 
-
 <!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Носовой патруль</title>
+
 <style>
 body {
-  background: #151515;
+  background: #111;
   color: white;
   font-family: Arial, sans-serif;
   text-align: center;
-  padding: 20px;
+  padding: 15px;
 }
-h1 { color: #55e68a; }
+h1 { color: #ff3333; }
 video {
   width: 100%;
-  max-width: 480px;
-  border-radius: 15px;
+  max-width: 500px;
+  border: 3px solid #ff3333;
+  border-radius: 12px;
   transform: scaleX(-1);
-  background: #333;
 }
 button {
-  padding: 15px 25px;
+  padding: 15px 22px;
   margin: 10px;
-  border: 0;
-  border-radius: 10px;
   font-size: 17px;
-  font-weight: bold;
-  cursor: pointer;
+  border: none;
+  border-radius: 10px;
+  background: #e22;
+  color: white;
 }
-#start { background: #55e68a; }
-#stop { background: #e65b5b; color: white; }
-#status { margin: 18px; font-size: 18px; }
+#status {
+  font-size: 18px;
+  margin-top: 20px;
+  color: #00ff80;
+}
 </style>
 </head>
+
 <body>
 
 <h1>🚨 НОСОВОЙ ПАТРУЛЬ 🚨</h1>
-<p>Система автоматического наблюдения</p>
 
 <video id="video" autoplay playsinline muted></video>
 
-<div>
+<br>
+
 <button id="start">Включить патруль</button>
 <button id="stop">Выключить</button>
-</div>
 
-<div id="status">Патруль не активен</div>
+<div id="status">Патруль ожидает запуска...</div>
 
 <script type="module">
 import {
@@ -59,171 +61,189 @@ import {
 
 const video = document.getElementById("video");
 const status = document.getElementById("status");
-const start = document.getElementById("start");
-const stop = document.getElementById("stop");
+const startButton = document.getElementById("start");
+const stopButton = document.getElementById("stop");
 
-let faceDetector;
-let handDetector;
-let stream;
-let active = false;
-let alerted = false;
-let awaySince = 0;
-let lastDetection = -1;
+let faceLandmarker;
+let handLandmarker;
+let cameraStream;
+let animationId;
+let running = false;
+let lastVideoTime = -1;
 
+// Голос
 function speak(message) {
-  speechSynthesis.cancel();
-  const speech = new SpeechSynthesisUtterance(message);
-  speech.lang = "ru-RU";
-  speech.rate = 1;
-  speech.pitch = 1;
-  speechSynthesis.speak(speech);
-}
+  if (!("speechSynthesis" in window)) return;
 
-async function createDetectors() {
-  status.textContent = "Загружаю систему распознавания...";
-
-  const vision = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  const voices = speechSynthesis.getVoices();
+  const russianVoices = voices.filter(v =>
+    v.lang.toLowerCase().startsWith("ru")
   );
 
-  faceDetector = await FaceLandmarker.createFromOptions(vision, {
-    baseOptions: {
-      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-      delegate: "CPU"
-    },
-    runningMode: "VIDEO",
-    numFaces: 1
-  });
+  const maleVoice = russianVoices.find(v =>
+    /male|муж|русский.*муж/i.test(v.name)
+  );
 
-  handDetector = await HandLandmarker.createFromOptions(vision, {
-    baseOptions: {
-      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-      delegate: "CPU"
-    },
-    runningMode: "VIDEO",
-    numHands: 2
-  });
+  const utterance = new SpeechSynthesisUtterance(message);
+
+  utterance.lang = "ru-RU";
+  utterance.rate = 0.85;
+  utterance.pitch = 0.55;
+  utterance.volume = 1;
+
+  if (maleVoice) {
+    utterance.voice = maleVoice;
+  }
+
+  speechSynthesis.cancel();
+  speechSynthesis.speak(utterance);
 }
 
-function detect() {
-  if (!active || video.readyState < 2) {
-    requestAnimationFrame(detect);
-    return;
-  }
+// Таймер повторных предупреждений
+let lastSpokenAt = -Infinity;
+const repeatDelay = 5000;
 
-  const now = performance.now();
+async function startPatrol() {
+  try {
+    status.textContent = "Загружаю систему распознавания...";
 
-  if (now === lastDetection) {
-    requestAnimationFrame(detect);
-    return;
-  }
-  lastDetection = now;
-
-  const faces = faceDetector.detectForVideo(video, now);
-  const hands = handDetector.detectForVideo(video, now);
-
-  if (faces.faceLandmarks.length && hands.landmarks.length) {
-    const face = faces.faceLandmarks[0];
-
-    const nose = face[1];
-    const leftSide = face[234];
-    const rightSide = face[454];
-
-    const faceWidth = Math.hypot(
-      leftSide.x - rightSide.x,
-      leftSide.y - rightSide.y
+    const vision = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
     );
 
-    let nearNose = false;
+    faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath:
+          "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+      },
+      runningMode: "VIDEO",
+      numFaces: 1
+    });
 
-    for (const hand of hands.landmarks) {
-      for (const pointIndex of [4, 8, 12, 16, 20]) {
-        const point = hand[pointIndex];
+    handLandmarker = await HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath:
+          "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+      },
+      runningMode: "VIDEO",
+      numHands: 2
+    });
 
-        const distance = Math.hypot(
-          point.x - nose.x,
-          point.y - nose.y
-        );
-
-        if (distance < faceWidth * 0.38) {
-          nearNose = true;
-        }
-      }
-    }
-
-    if (nearNose) {
-      awaySince = 0;
-      status.textContent = "🚨 ВНИМАНИЕ! РУКА У НОСА!";
-
-      if (!alerted) {
-        alerted = true;
-        speak("Хватит ковырять в носу! А то выключу компьютер!");
-      }
-    } else {
-      status.textContent = "🟢 Наблюдение продолжается";
-
-      if (alerted) {
-        if (!awaySince) awaySince = now;
-
-        if (now - awaySince > 1500) {
-          alerted = false;
-          awaySince = 0;
-        }
-      }
-    }
-  } else {
-    status.textContent = "👀 Ищу лицо и руки...";
-  }
-
-  requestAnimationFrame(detect);
-}
-
-start.onclick = async () => {
-  try {
-    start.disabled = true;
-
-    if (!faceDetector || !handDetector) {
-      await createDetectors();
-    }
-
-    stream = await navigator.mediaDevices.getUserMedia({
+    cameraStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "user" },
       audio: false
     });
 
-    video.srcObject = stream;
+    video.srcObject = cameraStream;
     await video.play();
 
-    active = true;
-    alerted = false;
-    awaySince = 0;
+    running = true;
+    lastSpokenAt = -Infinity;
+    lastVideoTime = -1;
 
-    status.textContent = "🟢 Носовой патруль работает!";
-    speak("Носовой патруль включён!");
+    status.textContent = "🟢 Патруль работает!";
+    detect();
 
-    requestAnimationFrame(detect);
   } catch (error) {
-    status.textContent = "Ошибка: " + error.message;
-    start.disabled = false;
+    console.error(error);
+    status.textContent = "Ошибка запуска: " + error.message;
   }
-};
+}
 
-stop.onclick = () => {
-  active = false;
+function detect() {
+  if (!running) return;
 
-  if (stream) {
-    stream.getTracks().forEach(track => track.stop());
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+
+    const now = performance.now();
+
+    const faces = faceLandmarker.detectForVideo(video, now);
+    const hands = handLandmarker.detectForVideo(video, now);
+
+    let nearNose = false;
+
+    if (faces.faceLandmarks.length > 0 &&
+        hands.landmarks.length > 0) {
+
+      const face = faces.faceLandmarks[0];
+      const nose = face[1];
+
+      const leftSide = face[234];
+      const rightSide = face[454];
+
+      const faceWidth = Math.hypot(
+        rightSide.x - leftSide.x,
+        rightSide.y - leftSide.y
+      );
+
+      for (const hand of hands.landmarks) {
+        const fingertips = [4, 8, 12, 16, 20];
+
+        for (const finger of fingertips) {
+          const point = hand[finger];
+
+          const distance = Math.hypot(
+            point.x - nose.x,
+            point.y - nose.y
+          );
+
+          if (distance < faceWidth * 0.38) {
+            nearNose = true;
+            break;
+          }
+        }
+
+        if (nearNose) break;
+      }
+    }
+
+    if (nearNose) {
+      status.textContent = "🚨 НАРУШЕНИЕ! РУКА У НОСА!";
+
+      if (now - lastSpokenAt >= repeatDelay) {
+        lastSpokenAt = now;
+        speak("Хватит ковырять в носу! А то выключу компьютер!");
+      }
+
+    } else {
+      status.textContent = "🟢 Всё спокойно. Патруль наблюдает...";
+    }
+  }
+
+  animationId = requestAnimationFrame(detect);
+}
+
+function stopPatrol() {
+  running = false;
+
+  if (animationId) {
+    cancelAnimationFrame(animationId);
+  }
+
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(track => track.stop());
   }
 
   video.srcObject = null;
   speechSynthesis.cancel();
 
-  status.textContent = "Патруль выключен";
-  start.disabled = false;
-};
+  status.textContent = "Патруль выключен.";
+}
+
+startButton.addEventListener("click", startPatrol);
+stopButton.addEventListener("click", stopPatrol);
+
+// Подготавливаем доступные голоса
+if ("speechSynthesis" in window) {
+  speechSynthesis.getVoices();
+  speechSynthesis.onvoiceschanged = () => {
+    speechSynthesis.getVoices();
+  };
+}
 </script>
 
 </body>
-  </html>
+</html>
 
-  
+HTML
