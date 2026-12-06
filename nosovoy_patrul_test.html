@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#151922">
+<title>Носовой патруль — тест</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#151922;color:#f4f6fb;font:16px system-ui,-apple-system,Segoe UI,sans-serif;padding:18px;max-width:760px;margin:auto}
+h1{font-size:25px;margin:8px 0 4px}.sub{color:#aeb8ca;font-size:14px;margin:0 0 16px}
+.panel{background:#202735;border:1px solid #354156;border-radius:16px;padding:14px;margin:12px 0}
+video{width:100%;max-height:55vh;background:#080b10;border-radius:12px;object-fit:cover;transform:scaleX(-1)}
+button,select,input{font:inherit}button{border:0;border-radius:12px;padding:13px 16px;background:#6ea8fe;color:#101827;font-weight:700;margin:5px 5px 5px 0}
+button.secondary{background:#354156;color:#f4f6fb}button:disabled{opacity:.45}
+#status{font-weight:650;margin:8px 0}#detail{color:#aeb8ca;font-size:13px;line-height:1.45}
+label{display:block;margin:10px 0 5px;color:#d8dfeb}input[type=text]{width:100%;padding:12px;border-radius:10px;border:1px solid #526078;background:#111722;color:white}
+.small{font-size:12px;color:#aeb8ca;line-height:1.5}.warn{color:#ffd27a}
+</style>
+</head>
+<body>
+<h1>👃 Носовой патруль</h1>
+<p class="sub">Экспериментальная версия — распознаёт близость пальца к носу, а не само действие.</p>
+<div class="panel">
+  <video id="video" autoplay playsinline muted></video>
+  <div>
+    <button id="start">Включить камеру и проверку</button>
+    <button id="stop" class="secondary" disabled>Остановить</button>
+  </div>
+  <div id="status">Камера выключена</div>
+  <div id="detail">Для запуска нажми кнопку и разреши доступ к камере. Лучше поставить телефон устойчиво так, чтобы лицо и руки были видны.</div>
+</div>
+<div class="panel">
+  <label for="phrase">Что говорить:</label>
+  <input id="phrase" type="text" value="Вадик, пожалуйста, убери руку от носика.">
+  <label for="delay">Сколько держать руку возле носа до замечания:</label>
+  <select id="delay">
+    <option value="1000">1 секунда</option>
+    <option value="1500" selected>1,5 секунды</option>
+    <option value="2500">2,5 секунды</option>
+  </select>
+  <button id="test" class="secondary">Проверить голос</button>
+</div>
+<div class="panel small">
+  <b>Важно о приватности и точности</b><br>
+  Видео обрабатывается в браузере и не записывается этой страницей. Для загрузки движка распознавания и модели нужен интернет. Камера работает только пока эта страница открыта и проверка включена. Не используй это скрытно: объясни ребёнку, что камера включена.<br><br>
+  Это ранний тест: рука возле рта, подбородка или носа может вызвать ложное предупреждение, а некоторые положения рук система может не заметить. Не оставляй ребёнка без присмотра и не используй это как замену обычному общению.
+</div>
+<script type="module">
+import { FilesetResolver, FaceLandmarker, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
+
+const video=document.getElementById('video'), startBtn=document.getElementById('start'), stopBtn=document.getElementById('stop');
+const statusEl=document.getElementById('status'), detailEl=document.getElementById('detail');
+let stream=null, face=null, hand=null, running=false, raf=0, nearSince=0, lastSpoken=0, lastFrame=0;
+const say=(s)=>{if(!('speechSynthesis' in window)){statusEl.textContent='На этом телефоне недоступна озвучка';return;} speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(s);u.lang='ru-RU';u.rate=.92;speechSynthesis.speak(u);};
+document.getElementById('test').onclick=()=>say(document.getElementById('phrase').value||'Пожалуйста, убери руку от лица.');
+function distance(a,b){return Math.hypot(a.x-b.x,a.y-b.y);}
+async function init(){
+ statusEl.textContent='Загружаю распознавание…';
+ const vision=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+ face=await FaceLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numFaces:1});
+ hand=await HandLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:2});
+}
+function loop(now){
+ if(!running)return;
+ if(video.readyState>=2 && now-lastFrame>90){
+  lastFrame=now;
+  try{
+   const f=face.detectForVideo(video,now), h=hand.detectForVideo(video,now);
+   if(f.faceLandmarks?.length && h.landmarks?.length){
+    const nose=f.faceLandmarks[0][1];
+    let min=10;
+    for(const marks of h.landmarks){
+      for(const idx of [4,8,12,16,20]) min=Math.min(min,distance(marks[idx],nose));
+    }
+    const close=min<0.105;
+    if(close){
+      if(!nearSince)nearSince=now;
+      const elapsed=now-nearSince;
+      statusEl.textContent='👀 Рука близко к носу';
+      detailEl.textContent='Проверка: палец находится рядом с ориентиром носа. Это может быть обычное движение.';
+      const delay=Number(document.getElementById('delay').value);
+      if(elapsed>=delay && now-lastSpoken>6500){
+       say(document.getElementById('phrase').value||'Пожалуйста, убери руку от носа.');
+       lastSpoken=now;
+      }
+    }else{nearSince=0;statusEl.textContent='Наблюдение включено — пока всё спокойно';detailEl.textContent='Лицо и руки обнаружены. Держи телефон так, чтобы верхняя часть тела была в кадре.';}
+   }else{
+    nearSince=0;statusEl.textContent='Ищу лицо и руки…';detailEl.textContent='Попробуй улучшить освещение и расположить телефон напротив ребёнка.';
+   }
+  }catch(e){statusEl.textContent='Ошибка распознавания';detailEl.textContent=e.message;}
+ }
+ raf=requestAnimationFrame(loop);
+}
+async function stop(){
+ running=false;cancelAnimationFrame(raf);
+ if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+ video.srcObject=null;startBtn.disabled=false;stopBtn.disabled=true;statusEl.textContent='Камера выключена';detailEl.textContent='Проверка остановлена.';
+}
+startBtn.onclick=async()=>{
+ startBtn.disabled=true;
+ try{
+  if(!face||!hand)await init();
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+  video.srcObject=stream;await video.play();running=true;stopBtn.disabled=false;statusEl.textContent='Запускаю наблюдение…';raf=requestAnimationFrame(loop);
+ }catch(e){
+  startBtn.disabled=false;statusEl.textContent='Не удалось запустить';detailEl.textContent=(e.name==='NotAllowedError'?'Разреши браузеру доступ к камере. ': '')+e.message+' Если страница открыта не по HTTPS, браузер может блокировать камеру.';
+ }
+};
+stopBtn.onclick=stop;
+window.addEventListener('pagehide',stop);
+</script>
+</body>
+</html>
