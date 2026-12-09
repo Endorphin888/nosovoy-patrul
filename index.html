@@ -1,249 +1,64 @@
+HTML
 
 <!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Носовой патруль</title>
-
 <style>
 body {
   background: #111;
-  color: white;
-  font-family: Arial, sans-serif;
-  text-align: center;
-  padding: 15px;
-}
-h1 { color: #ff3333; }
-video {
-  width: 100%;
-  max-width: 500px;
-  border: 3px solid #ff3333;
-  border-radius: 12px;
-  transform: scaleX(-1);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 90vh;
+  margin: 0;
 }
 button {
-  padding: 15px 22px;
-  margin: 10px;
-  font-size: 17px;
-  border: none;
-  border-radius: 10px;
   background: #e22;
   color: white;
+  border: none;
+  border-radius: 12px;
+  padding: 20px 45px;
+  font-size: 24px;
+  cursor: pointer;
 }
-#status {
-  font-size: 18px;
-  margin-top: 20px;
-  color: #00ff80;
+video {
+  display: none;
+  width: 100%;
+  max-width: 600px;
+}
+video.playing {
+  display: block;
 }
 </style>
 </head>
-
 <body>
 
-<h1>🚨 НОСОВОЙ ПАТРУЛЬ 🚨</h1>
+<button id="start">Пуск</button>
 
-<video id="video" autoplay playsinline muted></video>
+<video id="movie" playsinline controls>
+  <source src="VID_20261209_115326.mp4" type="video/mp4">
+</video>
 
-<br>
+<script>
+const button = document.getElementById("start");
+const movie = document.getElementById("movie");
 
-<button id="start">Включить патруль</button>
-<button id="stop">Выключить</button>
+button.addEventListener("click", async () => {
+  button.style.display = "none";
+  movie.classList.add("playing");
 
-<div id="status">Патруль ожидает запуска...</div>
-
-<script type="module">
-import {
-  FilesetResolver,
-  FaceLandmarker,
-  HandLandmarker
-} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
-
-const video = document.getElementById("video");
-const status = document.getElementById("status");
-const startButton = document.getElementById("start");
-const stopButton = document.getElementById("stop");
-
-let faceLandmarker;
-let handLandmarker;
-let cameraStream;
-let animationId;
-let running = false;
-let lastVideoTime = -1;
-
-// Голос
-function speak(message) {
-  if (!("speechSynthesis" in window)) return;
-
-  const voices = speechSynthesis.getVoices();
-  const russianVoices = voices.filter(v =>
-    v.lang.toLowerCase().startsWith("ru")
-  );
-
-  const maleVoice = russianVoices.find(v =>
-    /male|муж|русский.*муж/i.test(v.name)
-  );
-
-  const utterance = new SpeechSynthesisUtterance(message);
-
-  utterance.lang = "ru-RU";
-  utterance.rate = 0.85;
-  utterance.pitch = 0.55;
-  utterance.volume = 1;
-
-  if (maleVoice) {
-    utterance.voice = maleVoice;
-  }
-
-  speechSynthesis.cancel();
-  speechSynthesis.speak(utterance);
-}
-
-// Таймер повторных предупреждений
-let lastSpokenAt = -Infinity;
-const repeatDelay = 5000;
-
-async function startPatrol() {
   try {
-    status.textContent = "Загружаю систему распознавания...";
-
-    const vision = await FilesetResolver.forVisionTasks(
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-    );
-
-    faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath:
-          "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
-      },
-      runningMode: "VIDEO",
-      numFaces: 1
-    });
-
-    handLandmarker = await HandLandmarker.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath:
-          "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
-      },
-      runningMode: "VIDEO",
-      numHands: 2
-    });
-
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user" },
-      audio: false
-    });
-
-    video.srcObject = cameraStream;
-    await video.play();
-
-    running = true;
-    lastSpokenAt = -Infinity;
-    lastVideoTime = -1;
-
-    status.textContent = "🟢 Патруль работает!";
-    detect();
-
+    await movie.play();
   } catch (error) {
-    console.error(error);
-    status.textContent = "Ошибка запуска: " + error.message;
+    button.style.display = "block";
+    movie.classList.remove("playing");
+    alert("Не удалось запустить видео");
   }
-}
-
-function detect() {
-  if (!running) return;
-
-  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-
-    const now = performance.now();
-
-    const faces = faceLandmarker.detectForVideo(video, now);
-    const hands = handLandmarker.detectForVideo(video, now);
-
-    let nearNose = false;
-
-    if (faces.faceLandmarks.length > 0 &&
-        hands.landmarks.length > 0) {
-
-      const face = faces.faceLandmarks[0];
-      const nose = face[1];
-
-      const leftSide = face[234];
-      const rightSide = face[454];
-
-      const faceWidth = Math.hypot(
-        rightSide.x - leftSide.x,
-        rightSide.y - leftSide.y
-      );
-
-      for (const hand of hands.landmarks) {
-        const fingertips = [4, 8, 12, 16, 20];
-
-        for (const finger of fingertips) {
-          const point = hand[finger];
-
-          const distance = Math.hypot(
-            point.x - nose.x,
-            point.y - nose.y
-          );
-
-          if (distance < faceWidth * 0.38) {
-            nearNose = true;
-            break;
-          }
-        }
-
-        if (nearNose) break;
-      }
-    }
-
-    if (nearNose) {
-      status.textContent = "🚨 НАРУШЕНИЕ! РУКА У НОСА!";
-
-      if (now - lastSpokenAt >= repeatDelay) {
-        lastSpokenAt = now;
-        speak("Хватит ковырять в носу! А то выключу компьютер!");
-      }
-
-    } else {
-      status.textContent = "🟢 Всё спокойно. Патруль наблюдает...";
-    }
-  }
-
-  animationId = requestAnimationFrame(detect);
-}
-
-function stopPatrol() {
-  running = false;
-
-  if (animationId) {
-    cancelAnimationFrame(animationId);
-  }
-
-  if (cameraStream) {
-    cameraStream.getTracks().forEach(track => track.stop());
-  }
-
-  video.srcObject = null;
-  speechSynthesis.cancel();
-
-  status.textContent = "Патруль выключен.";
-}
-
-startButton.addEventListener("click", startPatrol);
-stopButton.addEventListener("click", stopPatrol);
-
-// Подготавливаем доступные голоса
-if ("speechSynthesis" in window) {
-  speechSynthesis.getVoices();
-  speechSynthesis.onvoiceschanged = () => {
-    speechSynthesis.getVoices();
-  };
-}
+});
 </script>
 
 </body>
 </html>
-
-HTML
