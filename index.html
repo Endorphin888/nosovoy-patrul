@@ -4,59 +4,79 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Носовой патруль</title>
+<title>Счётчик ковриков</title>
 <style>
 body {
-  background: #111;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 90vh;
   margin: 0;
-}
-button {
-  background: #e22;
+  padding: 20px;
+  background: #17191d;
   color: white;
-  border: none;
-  border-radius: 12px;
-  padding: 20px 45px;
-  font-size: 24px;
-  cursor: pointer;
+  font-family: Arial, sans-serif;
+  text-align: center;
 }
-video {
-  display: none;
+h1 { font-size: 25px; }
+#camera {
   width: 100%;
   max-width: 600px;
+  border-radius: 15px;
+  background: #292d33;
 }
-video.playing {
-  display: block;
+.counter {
+  font-size: 65px;
+  font-weight: bold;
+  margin: 20px;
+}
+button {
+  padding: 16px 25px;
+  margin: 7px;
+  border: 0;
+  border-radius: 12px;
+  font-size: 18px;
+  background: #36b96b;
+  color: white;
+}
+#status {
+  color: #aaa;
+  margin: 15px;
 }
 </style>
 </head>
 <body>
 
-<button id="start">Пуск</button>
+<h1>Счётчик ковриков</h1>
 
-<video id="movie" playsinline controls>
-  <source src="VID_20261209_115326.mp4" type="video/mp4">
-</video>
+<div class="counter" id="count">0 / 25</div>
+
+<video id="camera" autoplay playsinline muted></video>
+
+<p id="status">Камера выключена</p>
+
+<button onclick="startCamera()">Включить камеру</button>
+<button onclick="resetCount()">Сбросить</button>
 
 <script>
-const button = document.getElementById("start");
-const movie = document.getElementById("movie");
+let count = 0;
 
-button.addEventListener("click", async () => {
-  button.style.display = "none";
-  movie.classList.add("playing");
-
+async function startCamera() {
   try {
-    await movie.play();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment" },
+      audio: false
+    });
+
+    document.getElementById("camera").srcObject = stream;
+    document.getElementById("status").textContent =
+      "Камера работает. Ожидаем настройку распознавания.";
   } catch (error) {
-    button.style.display = "block";
-    movie.classList.remove("playing");
-    alert("Не удалось запустить видео");
+    document.getElementById("status").textContent =
+      "Не удалось включить камеру. Проверь разрешение.";
   }
-});
+}
+
+function resetCount() {
+  count = 0;
+  document.getElementById("count").textContent = "0 / 25";
+}
 </script>
 
 </body>
